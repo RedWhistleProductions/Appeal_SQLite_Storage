@@ -91,7 +91,8 @@ namespace Level_Storage
 
     };
     struct Design {
-        std::string World_Name, Active, Type_Data;
+        std::string World_Name, Active, Type_Data, Cast_Data;
+        int Format_Version = 1;
         int Paused = 0; float Time_Scale = 1;
         std::map<std::string, std::string> Types;
         std::vector<Entity_Record> Entities;
@@ -101,9 +102,10 @@ namespace Level_Storage
         std::istringstream In(Snapshot); Design Result;
         std::string Magic; int Version = 0;
         if(!(In >> Magic >> Version >> std::quoted(Result.World_Name) >> Result.Paused >> Result.Time_Scale >> std::quoted(Result.Active)) ||
-           Magic != "APPEAL_LEVEL" || Version != 1 || Result.World_Name.empty() ||
+           Magic != "APPEAL_LEVEL" || (Version != 1 && Version != 2) || Result.World_Name.empty() ||
            (Result.Paused != 0 && Result.Paused != 1) || !std::isfinite(Result.Time_Scale))
             throw std::runtime_error("Invalid level snapshot header");
+        Result.Format_Version = Version;
         for(std::size_t I = Count(In); I; --I) {
             std::string Type, Next;
             if(!(In >> std::quoted(Type) >> Next) || Type.empty() || Result.Types.count(Type))
@@ -158,14 +160,26 @@ namespace Level_Storage
             if(!Section.eof()) throw std::runtime_error("Extra tile-map cells");
             M.Cells = Cells.str(); Result.Maps.push_back(std::move(M));
         }
+        if(Result.Format_Version == 2) {
+            if(!(In >> std::quoted(Result.Cast_Data))) throw std::runtime_error("Missing level cast data");
+            std::istringstream Cast(Result.Cast_Data); std::string Tag; int Cast_Version = 0;
+            if(!(Cast >> Tag >> Cast_Version) || Tag != "APPEAL_CAST" || Cast_Version != 1)
+                throw std::runtime_error("Invalid level cast header");
+        }
         In >> std::ws;
         if(!In.eof() || (!Result.Active.empty() && !Map_Names.count(Result.Active)))
             throw std::runtime_error("Extra level data or unknown active section");
         return Result;
     }
+    bool Has_Cast_Column() {
+        Query Columns("PRAGMA table_info(Levels);");
+        while(Columns.Step() == SQLITE_ROW) if(Columns.Text(1) == "Cast_Data") return true;
+        return false;
+    }
     void Create(const std::string &Name) {
         const std::string Maps = Identifier(Table(Name, "_Tile_Maps")), Entities = Identifier(Table(Name, "_Entities"));
         SQL("CREATE TABLE IF NOT EXISTS Levels (Name TEXT PRIMARY KEY, Tile_Map_Table TEXT NOT NULL UNIQUE, Entity_Table TEXT NOT NULL UNIQUE, World_Name TEXT NOT NULL DEFAULT '', Active_Section TEXT NOT NULL DEFAULT '', Paused INTEGER NOT NULL DEFAULT 0, Time_Scale REAL NOT NULL DEFAULT 1, Entity_Lists TEXT NOT NULL DEFAULT '', Format_Version INTEGER NOT NULL DEFAULT 0, Updated_At TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);");
+        if(!Has_Cast_Column()) SQL("ALTER TABLE Levels ADD COLUMN Cast_Data TEXT NOT NULL DEFAULT '';");
         SQL("CREATE TABLE IF NOT EXISTS " + Maps + " (Name TEXT PRIMARY KEY, Columns INTEGER NOT NULL, Rows INTEGER NOT NULL, Orientation TEXT NOT NULL, Origin_X REAL NOT NULL, Origin_Y REAL NOT NULL, Origin_Z REAL NOT NULL, Tile_Size_X REAL NOT NULL, Tile_Size_Y REAL NOT NULL, Tile_Size_Z REAL NOT NULL, Neighbor_Left TEXT NOT NULL, Neighbor_Right TEXT NOT NULL, Neighbor_Above TEXT NOT NULL, Neighbor_Below TEXT NOT NULL, Neighbor_Front TEXT NOT NULL, Neighbor_Back TEXT NOT NULL, Cells TEXT NOT NULL);");
         SQL("CREATE TABLE IF NOT EXISTS " + Entities + " (Entity_Type TEXT NOT NULL, Entity_ID TEXT NOT NULL, Name TEXT NOT NULL UNIQUE, Immutable INTEGER NOT NULL CHECK(Immutable IN (0,1)), Data TEXT NOT NULL, PRIMARY KEY(Entity_Type, Entity_ID));");
         Query Insert("INSERT OR IGNORE INTO Levels(Name,Tile_Map_Table,Entity_Table) VALUES(?,?,?);");
@@ -196,20 +210,20 @@ extern "C" void Save_Level(std::string Name, std::string Snapshot)
         for(const auto &V : M.Neighbors) Insert.Bind(I++,V);
         Insert.Bind(I,M.Cells); Insert.Step();
     }
-    Query Update("UPDATE Levels SET World_Name=?,Active_Section=?,Paused=?,Time_Scale=?,Entity_Lists=?,Format_Version=1,Updated_At=CURRENT_TIMESTAMP WHERE Name=?;");
-    Update.Bind(1,Value.World_Name); Update.Bind(2,Value.Active); Update.Bind(3,Number(Value.Paused)); Update.Bind(4,Number(Value.Time_Scale)); Update.Bind(5,Value.Type_Data); Update.Bind(6,Name); Update.Step();
+    Query Update("UPDATE Levels SET World_Name=?,Active_Section=?,Paused=?,Time_Scale=?,Entity_Lists=?,Format_Version=?,Cast_Data=?,Updated_At=CURRENT_TIMESTAMP WHERE Name=?;");
+    Update.Bind(1,Value.World_Name); Update.Bind(2,Value.Active); Update.Bind(3,Number(Value.Paused)); Update.Bind(4,Number(Value.Time_Scale)); Update.Bind(5,Value.Type_Data); Update.Bind(6,Number(Value.Format_Version)); Update.Bind(7,Value.Cast_Data); Update.Bind(8,Name); Update.Step();
     Write.Commit();
 }
 extern "C" std::string Load_Level(std::string Name)
 {
     using namespace Level_Storage;
-    Query Header("SELECT Tile_Map_Table,Entity_Table,World_Name,Active_Section,Paused,Time_Scale,Entity_Lists,Format_Version FROM Levels WHERE Name=?;");
+    Query Header("SELECT Tile_Map_Table,Entity_Table,World_Name,Active_Section,Paused,Time_Scale,Entity_Lists,Format_Version," + std::string(Has_Cast_Column() ? "Cast_Data" : "''") + " FROM Levels WHERE Name=?;");
     Header.Bind(1,Name);
     if(Header.Step() != SQLITE_ROW) throw std::runtime_error("Level not found: " + Name);
-    if(Header.Text(0) != Table(Name,"_Tile_Maps") || Header.Text(1) != Table(Name,"_Entities") || Header.Text(7) != "1")
+    if(Header.Text(0) != Table(Name,"_Tile_Maps") || Header.Text(1) != Table(Name,"_Entities") || (Header.Text(7) != "1" && Header.Text(7) != "2"))
         throw std::runtime_error("Level has not been saved or its table registry is invalid");
     std::ostringstream Out;
-    Out << "APPEAL_LEVEL 1\n" << std::quoted(Header.Text(2)) << ' ' << Header.Text(4) << ' ' << Header.Text(5) << ' ' << std::quoted(Header.Text(3)) << '\n' << Header.Text(6);
+    Out << "APPEAL_LEVEL " << Header.Text(7) << '\n' << std::quoted(Header.Text(2)) << ' ' << Header.Text(4) << ' ' << Header.Text(5) << ' ' << std::quoted(Header.Text(3)) << '\n' << Header.Text(6);
     std::vector<Entity_Record> Entities;
     Query Entity_Rows("SELECT Entity_Type,Entity_ID,Name,Immutable,Data FROM " + Identifier(Header.Text(1)) + " ORDER BY Entity_Type,Entity_ID;");
     while(Entity_Rows.Step() == SQLITE_ROW) {
@@ -231,6 +245,7 @@ extern "C" std::string Load_Level(std::string Name)
     }
     Out << Maps.size() << '\n';
     for(const auto &M : Maps) Out << std::quoted(M.first) << ' ' << std::quoted(M.second) << '\n';
+    if(Header.Text(7) == "2") Out << std::quoted(Header.Text(8)) << '\n';
     std::string Snapshot=Out.str(); Parse(Snapshot); // Validate before it reaches the live World.
     return Snapshot;
 }

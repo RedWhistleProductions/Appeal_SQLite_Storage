@@ -1,22 +1,9 @@
 param(
-    [string]$AppealResources = "$HOME\Documents\Appeal\Resources"
+    [Parameter(Mandatory=$true)][string]$Package,
+    [string]$AppealHome = (Join-Path $env:ProgramFiles 'Appeal')
 )
-
 $ErrorActionPreference = 'Stop'
-$Package = $PSScriptRoot
-$Manifest = Get-Content "$Package\plugin.json" -Raw | ConvertFrom-Json
-$Artifact = Join-Path $Package $Manifest.artifacts.windows
-$Destination = Join-Path $AppealResources "Modules\$($Manifest.module)\$($Manifest.name)"
-
-if(-not (Test-Path $Artifact)) { throw "Missing release artifact: $Artifact" }
-New-Item -ItemType Directory -Force $Destination | Out-Null
-Copy-Item $Artifact $Destination -Force
-
-$Runtime = Join-Path $Package 'runtime'
-foreach($Dependency in $Manifest.runtime_dependencies.windows) {
-    $Source = Join-Path $Runtime $Dependency
-    if(-not (Test-Path $Source)) { throw "Missing downloaded runtime dependency: $Source" }
-    Copy-Item $Source $Destination -Force
-}
-
-Write-Host "Installed $($Manifest.name) in $Destination"
+$Runtime = Join-Path $AppealHome 'Appeal.exe'
+if (-not (Test-Path -LiteralPath $Runtime)) { throw "Appeal runtime not found: $Runtime" }
+& $Runtime --install $Package
+if ($LASTEXITCODE -ne 0) { throw 'Package installation failed; see the runtime message above.' }

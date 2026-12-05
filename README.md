@@ -21,3 +21,8 @@ Get_Field(Table, Key_Column, Key, Field) returns text from an actual SQL table.
 Set_Field(Table, Key_Column, Key, Field, Value) upserts one field. Identifiers
 are validated; keys and values use bound parameters. Missing rows/NULL read
 as empty text. See the controller GUI documentation for Control_Sets usage.
+
+World level snapshots support formats 1 and 2. Format 2 preserves cast/controller
+data in `Levels.Cast_Data` alongside entity presets in the entity records. Saving
+upgrades older registries by adding the column without discarding existing levels.
+User settings remain external shared profiles, referenced by stable user IDs.

@@ -1,3 +1,6 @@
+#include <string>
+#include <cstdlib>
+static std::string Appeal_Default_Resources() { const char *p=std::getenv("APPEAL_RESOURCE_FOLDER");return p&&*p?p:"./Resources"; }
 #include <sqlite3.h>
 
 #include <filesystem>
@@ -11,7 +14,7 @@
 namespace
 {
     bool Debug_Output = false;
-    std::filesystem::path Resources_Path = "./Resources";
+    std::filesystem::path Resources_Path = (Appeal_Default_Resources()+"");
     std::filesystem::path Storage_Path = Resources_Path / "Storage";
     std::map<std::string, sqlite3 *> Databases;
     std::string Current_Database;
@@ -743,3 +746,4 @@ extern "C" void Set_Field(std::string Table, std::string Key_Column, std::string
     Query.Step();
 }
 #include "Level_Storage.h"
+#include <cstdlib>
